@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: "Cormorant Garamond", Georgia, serif;
+    --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    background-color: #090810;
+    color: #fff5f7;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-calligram {
+  font-family: "Cormorant Garamond", "Noto Sans", "Noto Sans CJK JP", "Noto Sans Devanagari", "Noto Sans Arabic", "Apple SD Gothic Neo", "Hiragino Sans", sans-serif;
+}
+
+/* Custom sleek range scrubber */
+input[type="range"].bloom-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].bloom-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(251, 207, 232, 0.16);
+}
+
+input[type="range"].bloom-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 14px;
+  width: 14px;
+  border-radius: 9999px;
+  background: #fff5f7;
+  border: 2px solid #f472b6;
+  margin-top: -5px;
+  box-shadow: 0 0 12px rgba(244, 114, 182, 0.7);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type="range"].bloom-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.2);
+}
+
+input[type="range"].bloom-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(251, 207, 232, 0.16);
+}
+
+input[type="range"].bloom-slider::-moz-range-thumb {
+  height: 14px;
+  width: 14px;
+  border-radius: 9999px;
+  background: #fff5f7;
+  border: 2px solid #f472b6;
+  box-shadow: 0 0 12px rgba(244, 114, 182, 0.7);
+}
+
+/* Subtle custom scrollbar for language drawer */
+.drawer-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.drawer-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.drawer-scroll::-webkit-scrollbar-thumb {
+  background: rgba(251, 207, 232, 0.18);
+  border-radius: 9999px;
+}
+
+.drawer-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(244, 114, 182, 0.38);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
