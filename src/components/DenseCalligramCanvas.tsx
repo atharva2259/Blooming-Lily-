@@ -276,7 +276,7 @@ export const DenseCalligramCanvas = React.memo(function DenseCalligramCanvas({
       const h = Math.max(320, rect.height);
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
-      const baseScale = Math.min(w / 980, (h - 32) / 890) * 0.96;
+      const baseScale = Math.min(w / 620, (h - 20) / 820) * 0.95;
       viewportMetricsRef.current = { width: w, height: h, baseScale, dpr };
     };
 
@@ -512,24 +512,48 @@ export const DenseCalligramCanvas = React.memo(function DenseCalligramCanvas({
     onZoomChange,
   ]);
 
-  // Pointer interactions: Zoom around cursor, Pan drag, Double-click zoom, Hover & Click Hit-Testing
-  const dragRef = useRef<{
-    active: boolean;
+  // Pointer & Multi-Touch Interactions:
+  // - Single pointer drag: smooth pan
+  // - Two-finger pinch: smooth zoom + pan centered at pinch midpoint
+  // - Mouse wheel: zoom around cursor
+  // - Double-click / Double-tap: zoom in/out at tapped spot
+  // - Tap / Hover: inspect & highlight exact phrase
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const gestureRef = useRef<{
+    mode: 'none' | 'pan' | 'pinch';
     moved: boolean;
     startX: number;
     startY: number;
     startPanX: number;
     startPanY: number;
+    pinchStartDist: number;
+    pinchStartZoom: number;
+    pinchWorldMidX: number;
+    pinchWorldMidY: number;
+    lastTapTime: number;
+    lastTapX: number;
+    lastTapY: number;
   }>({
-    active: false,
+    mode: 'none',
     moved: false,
     startX: 0,
     startY: 0,
     startPanX: 0,
     startPanY: 0,
+    pinchStartDist: 0,
+    pinchStartZoom: 1,
+    pinchWorldMidX: 500,
+    pinchWorldMidY: 445,
+    lastTapTime: 0,
+    lastTapX: 0,
+    lastTapY: 0,
   });
 
-  const hitTestAtClient = (clientX: number, clientY: number): DensePhraseNode | null => {
+  const hitTestAtClient = (
+    clientX: number,
+    clientY: number,
+    isTouch: boolean
+  ): DensePhraseNode | null => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
@@ -542,13 +566,13 @@ export const DenseCalligramCanvas = React.memo(function DenseCalligramCanvas({
     const wx = (sx - width * 0.5) / totalScale + 500 + cam.panX;
     const wy = (sy - height * 0.5) / totalScale + 445 + cam.panY;
 
-    const hitRadius = Math.max(2.2, 10 / totalScale);
+    const pxRadius = isTouch ? 22 : 10;
+    const hitRadius = Math.max(2.4, pxRadius / totalScale);
     const hitR2 = hitRadius * hitRadius;
 
     let bestIdx = -1;
     let bestDist2 = hitR2;
 
-    // Scan visible batches in reverse layer order
     for (let b = organBatches.length - 1; b >= 0; b--) {
       if (batchVisibleFlags[b] === 0) continue;
       const batch = organBatches[b];
@@ -572,6 +596,31 @@ export const DenseCalligramCanvas = React.memo(function DenseCalligramCanvas({
     }
 
     return bestIdx !== -1 ? sortedNodes[bestIdx] : null;
+  };
+
+  const triggerZoomAtPoint = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const cx = clientX - rect.left;
+    const cy = clientY - rect.top;
+
+    const { width, height, baseScale } = viewportMetricsRef.current;
+    const cam = cameraRef.current;
+    const oldTotal = baseScale * cam.zoom;
+    const wx = (cx - width * 0.5) / oldTotal + 500 + cam.panX;
+    const wy = (cy - height * 0.5) / oldTotal + 445 + cam.panY;
+
+    const nextZoom = cam.zoom > 10 ? 1.0 : Math.min(32, cam.zoom < 3 ? 10 : cam.zoom * 2.4);
+    if (nextZoom <= 1.05) {
+      targetCameraRef.current = { zoom: 1, panX: 0, panY: 0 };
+    } else {
+      targetCameraRef.current = {
+        zoom: nextZoom,
+        panX: Math.max(-520, Math.min(520, wx - 500)),
+        panY: Math.max(-520, Math.min(520, wy - 445)),
+      };
+    }
   };
 
   useEffect(() => {
@@ -604,91 +653,175 @@ export const DenseCalligramCanvas = React.memo(function DenseCalligramCanvas({
     return () => canvas.removeEventListener('wheel', onWheel);
   }, [cameraRef, targetCameraRef]);
 
+  const initPinchFromPointers = () => {
+    const pts = Array.from(activePointersRef.current.values());
+    if (pts.length < 2 || !canvasRef.current) return;
+    const [p1, p2] = pts;
+    const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    const midClientX = (p1.x + p2.x) * 0.5;
+    const midClientY = (p1.y + p2.y) * 0.5;
+    const rect = canvasRef.current.getBoundingClientRect();
+    const mx = midClientX - rect.left;
+    const my = midClientY - rect.top;
+
+    const { width, height, baseScale } = viewportMetricsRef.current;
+    const cam = cameraRef.current;
+    const totalScale = baseScale * cam.zoom;
+
+    gestureRef.current.mode = 'pinch';
+    gestureRef.current.moved = true;
+    gestureRef.current.pinchStartDist = Math.max(10, dist);
+    gestureRef.current.pinchStartZoom = cam.zoom;
+    gestureRef.current.pinchWorldMidX = (mx - width * 0.5) / totalScale + 500 + cam.panX;
+    gestureRef.current.pinchWorldMidY = (my - height * 0.5) / totalScale + 445 + cam.panY;
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     targetCameraRef.current = null;
     e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = {
-      active: true,
-      moved: false,
-      startX: e.clientX,
-      startY: e.clientY,
-      startPanX: cameraRef.current.panX,
-      startPanY: cameraRef.current.panY,
-    };
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (activePointersRef.current.size >= 2) {
+      initPinchFromPointers();
+    } else {
+      gestureRef.current.mode = 'pan';
+      gestureRef.current.moved = false;
+      gestureRef.current.startX = e.clientX;
+      gestureRef.current.startY = e.clientY;
+      gestureRef.current.startPanX = cameraRef.current.panX;
+      gestureRef.current.startPanY = cameraRef.current.panY;
+    }
   };
 
   const lastHoveredKeyRef = useRef<string | null>(null);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const drag = dragRef.current;
-    if (drag.active) {
-      const dx = e.clientX - drag.startX;
-      const dy = e.clientY - drag.startY;
-      if (Math.hypot(dx, dy) > 4) {
-        drag.moved = true;
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    const g = gestureRef.current;
+    if (g.mode === 'pinch' && activePointersRef.current.size >= 2 && canvasRef.current) {
+      const pts = Array.from(activePointersRef.current.values());
+      const [p1, p2] = pts;
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const midClientX = (p1.x + p2.x) * 0.5;
+      const midClientY = (p1.y + p2.y) * 0.5;
+      const rect = canvasRef.current.getBoundingClientRect();
+      const mx = midClientX - rect.left;
+      const my = midClientY - rect.top;
+
+      const { width, height, baseScale } = viewportMetricsRef.current;
+      const nextZoom = Math.max(
+        0.85,
+        Math.min(36, g.pinchStartZoom * (dist / g.pinchStartDist))
+      );
+      const newTotal = baseScale * nextZoom;
+
+      cameraRef.current.zoom = nextZoom;
+      cameraRef.current.panX = Math.max(
+        -520,
+        Math.min(520, g.pinchWorldMidX - 500 - (mx - width * 0.5) / newTotal)
+      );
+      cameraRef.current.panY = Math.max(
+        -520,
+        Math.min(520, g.pinchWorldMidY - 445 - (my - height * 0.5) / newTotal)
+      );
+      return;
+    }
+
+    if (g.mode === 'pan' && activePointersRef.current.size === 1) {
+      const dx = e.clientX - g.startX;
+      const dy = e.clientY - g.startY;
+      if (Math.hypot(dx, dy) > 6) {
+        g.moved = true;
       }
-      if (drag.moved) {
+      if (g.moved) {
         const { baseScale } = viewportMetricsRef.current;
         const totalScale = baseScale * cameraRef.current.zoom;
         cameraRef.current.panX = Math.max(
           -520,
-          Math.min(520, drag.startPanX - dx / totalScale)
+          Math.min(520, g.startPanX - dx / totalScale)
         );
         cameraRef.current.panY = Math.max(
           -520,
-          Math.min(520, drag.startPanY - dy / totalScale)
+          Math.min(520, g.startPanY - dy / totalScale)
         );
         return;
       }
     }
 
-    const hit = hitTestAtClient(e.clientX, e.clientY);
-    const nextKey = hit ? `${hit.phraseIndex}:${hit.partLabel}` : null;
-    if (nextKey === lastHoveredKeyRef.current) return;
-    lastHoveredKeyRef.current = nextKey;
+    if (e.pointerType === 'mouse') {
+      const hit = hitTestAtClient(e.clientX, e.clientY, false);
+      const nextKey = hit ? `${hit.phraseIndex}:${hit.partLabel}` : null;
+      if (nextKey === lastHoveredKeyRef.current) return;
+      lastHoveredKeyRef.current = nextKey;
 
-    if (hit) {
-      onHoverPhrase({
-        phrase: LOVE_PHRASES[hit.phraseIndex],
-        partLabel: hit.partLabel,
-      });
-    } else {
-      onHoverPhrase(null);
+      if (hit) {
+        onHoverPhrase({
+          phrase: LOVE_PHRASES[hit.phraseIndex],
+          partLabel: hit.partLabel,
+        });
+      } else {
+        onHoverPhrase(null);
+      }
     }
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const wasMoved = dragRef.current.moved;
-    dragRef.current.active = false;
+    activePointersRef.current.delete(e.pointerId);
+
+    // If lifting 1 finger from a 2-finger pinch, transition smoothly back to 1-finger pan
+    if (activePointersRef.current.size === 1) {
+      const [remaining] = Array.from(activePointersRef.current.values());
+      gestureRef.current.mode = 'pan';
+      gestureRef.current.moved = true;
+      gestureRef.current.startX = remaining.x;
+      gestureRef.current.startY = remaining.y;
+      gestureRef.current.startPanX = cameraRef.current.panX;
+      gestureRef.current.startPanY = cameraRef.current.panY;
+      return;
+    }
+
+    const wasMoved = gestureRef.current.moved;
+    gestureRef.current.mode = 'none';
+
     if (!wasMoved) {
-      const hit = hitTestAtClient(e.clientX, e.clientY);
+      const now = performance.now();
+      const g = gestureRef.current;
+      const isTouch = e.pointerType !== 'mouse';
+
+      // Touch double-tap detection (< 290ms & within 30px)
+      if (
+        isTouch &&
+        now - g.lastTapTime < 290 &&
+        Math.hypot(e.clientX - g.lastTapX, e.clientY - g.lastTapY) < 30
+      ) {
+        g.lastTapTime = 0;
+        triggerZoomAtPoint(e.clientX, e.clientY);
+        return;
+      }
+
+      g.lastTapTime = now;
+      g.lastTapX = e.clientX;
+      g.lastTapY = e.clientY;
+
+      const hit = hitTestAtClient(e.clientX, e.clientY, isTouch);
       if (hit) {
         onSelectLanguage(LOVE_PHRASES[hit.phraseIndex]);
       }
     }
   };
 
-  const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const cx = e.clientX - rect.left;
-    const cy = e.clientY - rect.top;
-
-    const { width, height, baseScale } = viewportMetricsRef.current;
-    const cam = cameraRef.current;
-    const oldTotal = baseScale * cam.zoom;
-    const wx = (cx - width * 0.5) / oldTotal + 500 + cam.panX;
-    const wy = (cy - height * 0.5) / oldTotal + 445 + cam.panY;
-
-    const nextZoom = cam.zoom > 10 ? 1.0 : Math.min(32, cam.zoom < 3 ? 10 : cam.zoom * 2.4);
-    if (nextZoom <= 1.05) {
-      targetCameraRef.current = { zoom: 1, panX: 0, panY: 0 };
-    } else {
-      targetCameraRef.current = {
-        zoom: nextZoom,
-        panX: Math.max(-520, Math.min(520, wx - 500)),
-        panY: Math.max(-520, Math.min(520, wy - 445)),
-      };
+  const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size === 0) {
+      gestureRef.current.mode = 'none';
     }
+  };
+
+  const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    triggerZoomAtPoint(e.clientX, e.clientY);
   };
 
   return (
@@ -697,10 +830,10 @@ export const DenseCalligramCanvas = React.memo(function DenseCalligramCanvas({
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onPointerCancel={() => {
-        dragRef.current.active = false;
+      onPointerCancel={handlePointerCancel}
+      onPointerLeave={() => {
+        if (activePointersRef.current.size === 0) onHoverPhrase(null);
       }}
-      onPointerLeave={() => onHoverPhrase(null)}
       onDoubleClick={handleDoubleClick}
       aria-label="Interactive zoomable lily flower made of 29,000+ 'I love you' phrases in 62 languages"
       className="relative z-10 h-full w-full cursor-grab touch-none active:cursor-grabbing"

@@ -44,12 +44,12 @@ input[type="range"].bloom-slider::-webkit-slider-runnable-track {
 input[type="range"].bloom-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  height: 14px;
-  width: 14px;
+  height: 18px;
+  width: 18px;
   border-radius: 9999px;
   background: #fff5f7;
   border: 2px solid #f472b6;
-  margin-top: -5px;
+  margin-top: -7px;
   box-shadow: 0 0 12px rgba(244, 114, 182, 0.7);
   transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
